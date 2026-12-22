@@ -1,0 +1,119 @@
+# Répétition Himeshi, sans rien publier (lancement manuel seulement).
+#
+# Vérifie, pour les quatre comptes : l'accès à la file privée (lecture et droit d'écriture), ce qui partirait à une
+# heure donnée (publier.py --essai), chaque jeton Instagram (compte, type, droit de publier) et le dépôt temporaire
+# Supabase (écrire puis retirer un petit fichier). Le journal n'affiche que des noms de compte, des nombres et des
+# codes HTTP : ni jeton, ni légende, ni adresse de fichier.
+name: Himeshi — vérification (sans publier)
+
+on:
+  workflow_dispatch:
+    inputs:
+      maintenant:
+        description: 'heure de Paris simulée pour la liste (AAAA-MM-JJTHH:MM ; vide = maintenant)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: Shizuku-Editions/himeshi-social
+          token: ${{ secrets.HIMESHI_CONTENU }}
+          path: file_himeshi
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+
+      - name: Droit d'écriture sur la file
+        working-directory: file_himeshi
+        run: |
+          git config user.name "Shizuku Editions"
+          git config user.email "hello@shizuku-editions.com"
+          git commit -q --allow-empty -m "verification (non poussee)"
+          if git push --dry-run -q origin HEAD:refs/heads/verification-ecriture >/dev/null 2>&1; then
+            echo "file : lecture et écriture autorisées"
+          else
+            echo "file : écriture REFUSÉE"; exit 1
+          fi
+
+      - name: Ce qui partirait
+        env:
+          FILE_DIR: file_himeshi
+          MAINTENANT: ${{ inputs.maintenant }}
+        run: python3 himeshi/publier.py --essai
+
+      - name: Jetons Instagram et dépôt temporaire
+        env:
+          IG_TOKEN_HIMESHI_FR: ${{ secrets.IG_TOKEN_HIMESHI_FR }}
+          IG_TOKEN_HIMESHI_EN: ${{ secrets.IG_TOKEN_HIMESHI_EN }}
+          IG_TOKEN_HIMESHI_IT: ${{ secrets.IG_TOKEN_HIMESHI_IT }}
+          IG_TOKEN_HIMESHI_ES: ${{ secrets.IG_TOKEN_HIMESHI_ES }}
+          SUPABASE_URL: https://pcriiltkaxeserlpkngs.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_BUCKET: social-tmp
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.error, urllib.parse, urllib.request
+          G = "https://graph.instagram.com/v21.0"
+          ok = True
+          def get(url):
+              try:
+                  with urllib.request.urlopen(url, timeout=30) as r:
+                      return r.status, json.load(r)
+              except urllib.error.HTTPError as e:
+                  try:
+                      err = json.load(e).get("error", {})
+                      return e.code, {"_err": "type=%s code=%s" % (err.get("type"), err.get("code"))}
+                  except Exception:
+                      return e.code, {}
+              except Exception as e:
+                  return 0, {"_err": type(e).__name__}
+          for lg in ("fr", "en", "it", "es"):
+              t = os.environ.get("IG_TOKEN_HIMESHI_" + lg.upper(), "")
+              if not t:
+                  print("%s : jeton ABSENT" % lg); ok = False; continue
+              q = urllib.parse.quote(t)
+              c, me = get(G + "/me?fields=user_id,username,account_type&access_token=" + q)
+              if c != 200:
+                  print("%s : jeton refusé (HTTP %s %s)" % (lg, c, me.get("_err", ""))); ok = False; continue
+              attendu = "himeshi." + lg
+              nom, typ = me.get("username"), me.get("account_type")
+              c2, lim = get(G + "/%s/content_publishing_limit?fields=quota_usage&access_token=%s" % (me.get("user_id"), q))
+              pub = ("publication autorisée (quota utilisé : %s)" % (lim.get("data") or [{}])[0].get("quota_usage")
+                     if c2 == 200 else "droit de publier REFUSÉ (HTTP %s %s)" % (c2, lim.get("_err", "")))
+              bon = nom == attendu and c2 == 200
+              ok = ok and bon
+              print("%s : @%s, %s, %s%s" % (lg, nom, typ, pub, "" if nom == attendu else " — COMPTE INATTENDU"))
+          base = os.environ["SUPABASE_URL"].rstrip("/")
+          key = os.environ.get("SUPABASE_SERVICE_KEY", "")
+          bucket = os.environ["SUPABASE_BUCKET"]
+          nom = "verification/himeshi_%d.txt" % int(time.time())
+          def req(method, url, data, mime):
+              r = urllib.request.Request(url, data=data, method=method,
+                                         headers={"Authorization": "Bearer " + key, "Content-Type": mime})
+              try:
+                  with urllib.request.urlopen(r, timeout=30) as resp:
+                      return resp.status
+              except urllib.error.HTTPError as e:
+                  return e.code
+              except Exception:
+                  return 0
+          c1 = req("POST", "%s/storage/v1/object/%s/%s" % (base, bucket, nom), b"ok", "text/plain")
+          c2 = 0
+          for essai in range(3):   # retrait réessayé ; le seau social-tmp est de toute façon temporaire
+              c2 = req("DELETE", "%s/storage/v1/object/%s" % (base, bucket),
+                       json.dumps({"prefixes": [nom]}).encode(), "application/json")
+              if c2 == 200:
+                  break
+              time.sleep(3)
+          print("dépôt temporaire : écriture HTTP %s, retrait HTTP %s" % (c1, c2))
+          ok = ok and c1 == 200 and c2 == 200
+          sys.exit(0 if ok else 1)
+          PY
