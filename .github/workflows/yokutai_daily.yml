@@ -1,0 +1,153 @@
+# Copie de .github/workflows/publish_daily.yml (dépôt privé Yokutai) exécutée depuis ce dépôt public : le contenu et les scripts restent dans le
+# dépôt Yokutai, extrait dans y/ ; seuls les verrous y sont recommités ([skip ci] : aucun workflow ne se relance là-bas).
+# Réveils planifiés actifs seulement si la variable de dépôt YOKUTAI_ACTIF vaut « oui » (bascule depuis le dépôt Yokutai). Dépôt du contenu : variable YOKUTAI_DEPOT.
+# Journal : les sorties des scripts sont gardées hors du journal public ; en cas d'échec, leur fin s'affiche sans adresse.
+name: Yokutai — Situations du jour (Instagram)
+
+on:
+  schedule:
+    # Plusieurs reveils parce que GitHub en supprime : il en suffit d'UN pour que la journee soit
+    # complete. Les suivants sortent a vide (quota atteint), ce qui est le comportement voulu.
+    - cron: '0 11 * * *'
+    - cron: '0 14 * * *'
+    - cron: '0 17 * * *'
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: 'question | solution | (vide = les deux)'
+        required: false
+        default: ''
+      date:
+        description: 'AAAA-MM-JJ (rattrapage cible ; exige slot)'
+        required: false
+      force:
+        description: 'true = republier malgre le verrou (apres suppression du post)'
+        required: false
+        default: "false"
+      rattrapage:
+        description: 'true = ignorer le quota du jour'
+        required: false
+        default: "false"
+
+permissions:
+  contents: read
+
+# ⚠ SIGNATURE A NE PAS MAL LIRE : GitHub n'empile pas les runs en attente — quand un troisieme
+# arrive, il ANNULE celui qui patientait. Des runs « cancelled » ne sont donc PAS des echecs.
+# ⛔ UN GROUPE PAR FAMILLE : un groupe commun faisait annuler le Reel par les carrousels.
+concurrency:
+  group: yokutai-ig-situations
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name != 'schedule' || vars.YOKUTAI_ACTIF == 'oui'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: y
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.YOKUTAI_DEPOT }}
+          token: ${{ secrets.YOKUTAI_CONTENU }}
+          path: y
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      # La QA lit les images : sans Pillow ET numpy elle ne mesure rien. ffmpeg n'est PAS installe
+      # ici — un carrousel n'a pas de video, et l'exiger a tue quatre runs le 06/09/2026.
+      - run: pip install Pillow numpy
+
+      - name: Publier ce qui est du aujourd'hui
+        id: pub
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          HOST_PROVIDER: supabase
+          SUPABASE_URL: https://pcriiltkaxeserlpkngs.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_BUCKET: social-tmp
+        run: |
+          # Journal public : la sortie des scripts (légendes, commentaires) n'y est jamais recopiée, même en cas
+          # d'échec. Pour diagnostiquer, relancer le workflow équivalent du dépôt Yokutai à la main (journal privé).
+          discret() {
+            local rc=0
+            "$@" >/dev/null 2>&1 || rc=$?
+            [ "$rc" = "0" ] || echo "  (code $rc : $(basename "$2"))"
+            return $rc
+          }
+          SLOTS="solution question"
+          if [ -n "${{ inputs.slot }}" ]; then SLOTS="${{ inputs.slot }}"; fi
+          ARGS=""
+          [ "${{ inputs.rattrapage }}" = "true" ] && ARGS="--intervalle 0"
+          if [ -n "${{ inputs.date }}" ]; then
+            if [ -z "${{ inputs.slot }}" ]; then
+              echo "::error::-f date= exige -f slot= : on ne devine pas quelle moitie viser."
+              exit 1
+            fi
+            ARGS="$ARGS --date ${{ inputs.date }}"
+          fi
+          if [ "${{ inputs.force }}" = "true" ] && [ -z "${{ inputs.date }}" ]; then
+            echo "::error::force=true exige -f date= : la file ignore les dossiers deja verrouilles."
+            exit 1
+          fi
+          FORCE=""
+          [ "${{ inputs.force }}" = "true" ] && FORCE="--force"
+
+          PUBLIES=0
+          ECARTS=0
+          for SLOT in $SLOTS; do
+            # ⛔ LA BOUCLE EST LE COEUR DU RENVERSEMENT : on republie tant que `next_post` propose
+            # quelque chose. C'est LUI qui arrete, sur le quota du jour — pas le nombre de runs.
+            # Plafond de securite a 4 tours : au-dela ce n'est plus un rattrapage, c'est une boucle.
+            for essai in 1 2 3 4; do
+              DIR=$(python3 social/next_post.py --slot "$SLOT" $ARGS)
+              if [ -z "$DIR" ]; then break; fi
+
+              # ⚠ `set +e` et code lu IMMEDIATEMENT : en `if qa; then … fi; RC=$?`, RC vaut 0 quand
+              # la condition echoue (un `if` sans `else` rend 0) — on confondrait « QA impossible »
+              # (2, outillage) et « post defectueux » (1), donc on ecarterait sur une panne.
+              set +e
+              discret python3 social/qa_post_instagram.py --dir "$DIR"
+              RC=$?
+              set -e
+              if [ "$RC" = "2" ]; then
+                echo "::error::QA IMPOSSIBLE sur $DIR (outillage manquant). Le contenu n'est PAS en cause."
+                exit 1
+              fi
+              if [ "$RC" != "0" ]; then
+                echo "::warning::QA en echec sur $DIR — la paire est ecartee, on prend le suivant."
+                discret python3 social/ecarter.py --dir "$DIR" --raison "QA en echec (code $RC), run ${{ github.run_id }}"
+                ECARTS=1
+                continue
+              fi
+
+              discret python3 social/ig_post_carousel.py --dir "$DIR" $FORCE
+              PUBLIES=$((PUBLIES + 1))
+              echo "✓ publie : $DIR"
+            done
+          done
+          echo "publies=$PUBLIES" >> "$GITHUB_OUTPUT"
+          echo "ecarts=$ECARTS" >> "$GITHUB_OUTPUT"
+          echo "Bilan : $PUBLIES publication(s) ce run."
+
+      # ⚠ `always()` : le verrou d'un post DEJA PARTI doit etre commite meme si un post suivant a
+      # fait echouer l'etape. Un verrou reste sur le runner est un verrou perdu — donc un doublon
+      # au prochain reveil. Idem pour les ecarts.
+      - name: Committer les verrous et les ecarts
+        if: always()
+        run: |
+          git config user.name "Shizuku Editions"
+          git config user.email "hello@shizuku-editions.com"
+          git add social/carousels social/ecartes.json 2>/dev/null || true
+          git commit -m "IG : ${{ steps.pub.outputs.publies }} publication(s) / file mise a jour [skip ci]" \
+            || { echo "rien a committer"; exit 0; }
+          # ⛔ LE PUSH DU VERROU N'EST PAS OPTIONNEL — mais il peut perdre une course. On reessaie
+          # en rebasant : abandonner laisserait le verrou au sol et le prochain reveil republierait.
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash && git push && exit 0
+            echo "push refuse (tentative $i) — nouvelle tentative dans 10 s"
+            sleep 10
+          done
+          echo "::error::verrou NON pousse apres 5 tentatives — le post est parti mais rien ne l'empeche d'etre republie. Committer a la main SANS DELAI."
+          exit 1

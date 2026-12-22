@@ -1,0 +1,224 @@
+# Copie de .github/workflows/publish_reel.yml (dépôt privé Yokutai) exécutée depuis ce dépôt public : le contenu et les scripts restent dans le
+# dépôt Yokutai, extrait dans y/ ; seuls les verrous y sont recommités ([skip ci] : aucun workflow ne se relance là-bas).
+# Réveils planifiés actifs seulement si la variable de dépôt YOKUTAI_ACTIF vaut « oui » (bascule depuis le dépôt Yokutai). Dépôt du contenu : variable YOKUTAI_DEPOT.
+# Journal : les sorties des scripts sont gardées hors du journal public ; en cas d'échec, leur fin s'affiche sans adresse.
+name: Yokutai — Reel du jour (Instagram)
+
+on:
+  schedule:
+    # ⛔ PAS DE CRÉNEAU DÉDUIT DE L'HEURE D'EXÉCUTION. Ce workflow exigeait `TZ=Europe/Paris date
+    # +%H` == 11, et sortait « hors créneau » sinon. Or GitHub retarde ses crons — jusqu'à 10 h
+    # mesurées — et n'en déclenche que 66 % (51 runs sur 77 attendus, relevé sur 11 jours,
+    # 02/09/2026). Un run qui tombe pile à 11 h Paris n'arrive quasiment jamais : AUCUN Reel
+    # n'était jamais parti, cinq attendaient. C'est le défaut corrigé côté carrousels en août et
+    # jamais reporté ici.
+    # On publie donc LE PLUS ANCIEN REEL EN ATTENTE (social/next_post.py --slot reel), jamais
+    # celui d'une date calculée — et un dimanche manqué se rattrape le lendemain.
+    # Deux réveils par jour ; la garde de cadence (SSOT social/cadence.json, `familles.reel.garde_h`)
+    # laisse passer le nombre voulu de Reels par semaine et refuse le reste. C'est le prix d'un cron
+    # qui ne se déclenche que deux fois sur trois.
+    # ⛔ QUATRE REVEILS DEPUIS LE 07/09/2026, parce que la cadence est passee a UN REEL PAR JOUR
+    # (les Reels font nettement plus de vues que les carrousels). Avec deux reveils et un tiers de
+    # crons non delivres, on manquait un jour sur huit (0,34² ≈ 12 %) ; a quatre, un jour sur
+    # soixante-quinze (0,34⁴ ≈ 1,3 %). C'est sans danger : on publie le plus ancien en attente, et
+    # la garde de cadence (SSOT social/cadence.json › familles.reel.garde_h = 20 h) refuse un
+    # second depart le meme jour. Les reveils surnumeraires sortent a vide.
+    # ⚠ ESPACEMENT DE 4 H, VOLONTAIREMENT SUPERIEUR A `INTERVALLE_RETARD` (3,5 h) : sinon, file en
+    # retard, le reveil suivant se refuserait lui-meme d'un cheveu — le defaut mesure le 06/09 sur
+    # deux crons espaces d'exactement 4 h.
+    - cron: '0 6 * * *'    # ~8h Paris (été)
+    - cron: '0 10 * * *'   # ~12h Paris
+    - cron: '0 14 * * *'   # ~16h Paris
+    - cron: '0 18 * * *'   # ~20h Paris — dernier filet
+  workflow_dispatch:
+    inputs:
+      video:
+        description: 'Chemin du .mp4 (défaut : le plus ancien Reel en attente)'
+        required: false
+      force:
+        description: 'true = republier malgré le verrou (après suppression du post)'
+        required: false
+        default: 'false'
+      rattrapage:
+        description: 'true = ignorer la garde de cadence'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+# ⛔ JAMAIS DEUX PUBLICATIONS EN VOL EN MEME TEMPS. Le verrou qui empeche le doublon n'existe
+# qu'une fois POUSSE : entre l'envoi a Instagram et le `git push`, il s'ecoule une minute et demie
+# pendant laquelle un second run voit une file intacte et republie le meme post. Ce n'est pas
+# theorique : GitHub livre les crons de la journee EN UN SEUL PAQUET le soir (c'est la raison
+# d'etre des reveils multiples), et l'on a mesure deux publications a 36 SECONDES d'intervalle le
+# 02/09/2026 — deux creneaux differents cette fois-la, donc sans collision. Le meme hasard sur le
+# meme creneau donnerait deux fois le meme post.
+# `cancel-in-progress: false` : le second run ATTEND (il ne doit surtout pas annuler le premier,
+# qui est peut-etre deja en train de poser son verrou), puis fait son checkout APRES le push et
+# voit donc la file a jour. Groupe COMMUN aux deux chaines : elles poussent dans le meme depot et
+# se marcheraient dessus au rebase.
+# ⚠ SIGNATURE A NE PAS MAL LIRE : GitHub n'empile pas les runs en attente — quand un troisieme
+# arrive, il ANNULE celui qui patientait. Un paquet de crons livre d'un coup le soir donne donc
+# « 1 publie + N annules + 1 execute », et c'est le comportement voulu : la garde de cadence
+# aurait de toute facon fait sortir les autres a vide. Des runs « cancelled » dans `gh run list`
+# ne sont PAS des echecs.
+# ⛔ UN GROUPE PAR FAMILLE, PAS UN GROUPE COMMUN. Un groupe unique pour les trois chaines faisait
+# annuler le Reel par les carrousels : son cron de 13 h UTC tombe entre ceux de 12 h 30 et 14 h,
+# il patientait, et le suivant le tuait. Or ce qu'on protege ici, c'est le DOUBLON — qui n'existe
+# qu'a l'interieur d'une meme famille (meme dossier, meme verrou). Entre familles il ne reste
+# qu'une course au `git push`, elle, rattrapable : d'ou la boucle de reprise sur le push du verrou.
+concurrency:
+  group: yokutai-ig-reel
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    if: github.event_name != 'schedule' || vars.YOKUTAI_ACTIF == 'oui'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: y
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.YOKUTAI_DEPOT }}
+          token: ${{ secrets.YOKUTAI_CONTENU }}
+          path: y
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      # ⛔ UN DEPOT TIERS NE DOIT PAS TUER LA CHAINE (09/09/2026). `apt-get update` interroge
+      # TOUS les depots du runner, dont celui de Google Chrome (preinstalle sur l'image GitHub) :
+      # un Hash Sum mismatch transitoire chez Google a fait echouer l'install et tue la
+      # publication du Reel, alors que ffmpeg vit dans le depot Ubuntu, sans aucun rapport.
+      # On ecarte donc les depots tiers (google/microsoft) le temps de la mise a jour, en gardant
+      # `ubuntu.sources` qui, lui, porte ffmpeg. C'est CETTE branche qui protege la chaine.
+      #
+      # ⚠ MESURE DU 10/09/2026 (run 34455068135) : ffmpeg n'est PAS preinstalle sur
+      # `ubuntu-latest`. Le court-circuit `command -v ffmpeg` ne se declenche donc JAMAIS ; on
+      # le garde parce qu'il est gratuit et qu'il servira si l'image change un jour, mais il ne
+      # faut pas compter dessus : l'installation tourne a chaque run, ~46 s.
+      #
+      # Deux reglages pour ce cout et cette fragilite, sans dependre d'un tiers de plus :
+      #   · `--no-install-recommends` : on prend les dependances de ffmpeg, pas ses suggestions
+      #     (la QA n'ouvre que des images extraites d'un mp4 — libavcodec suffit) ;
+      #   · `Acquire::Retries` : un hoquet passager du miroir Ubuntu se rejoue au lieu de tuer
+      #     la publication. Pose en fichier de conf et non en option de ligne, parce que
+      #     `repetition.py` lit la ligne d'installation apt en regex pour savoir ce que ce
+      #     workflow fournit : une option portant `:` ou `=` lui ferait perdre « ffmpeg ».
+      #     (Meme raison pour ne pas ecrire ici le nom de la commande : il serait relu.)
+      - name: ffmpeg (installe sans les depots tiers)
+        run: |
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "ffmpeg deja present : $(ffmpeg -version | head -1)"
+            exit 0
+          fi
+          sudo rm -f /etc/apt/sources.list.d/*google* /etc/apt/sources.list.d/*microsoft* 2>/dev/null || true
+          echo 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99retries >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          ffmpeg -version | head -1
+      # La QA du Reel lit les images du film : sans Pillow ET numpy elle ne mesure rien et
+      # refusait le contenu (02/09/2026). Les deux sont obligatoires, pas optionnels.
+      - run: pip install Pillow numpy
+
+      - name: Publier le Reel du jour
+        id: pub
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          HOST_PROVIDER: supabase
+          SUPABASE_URL: https://pcriiltkaxeserlpkngs.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_BUCKET: social-tmp
+        run: |
+          # Journal public : la sortie des scripts (légendes, commentaires) n'y est jamais recopiée, même en cas
+          # d'échec. Pour diagnostiquer, relancer le workflow équivalent du dépôt Yokutai à la main (journal privé).
+          discret() {
+            local rc=0
+            "$@" >/dev/null 2>&1 || rc=$?
+            [ "$rc" = "0" ] || echo "  (code $rc : $(basename "$2"))"
+            return $rc
+          }
+          # ⛔ UN SEUL RUN DOIT SUFFIRE A REMPLIR LA JOURNEE. On boucle
+          # tant que `next_post` propose quelque chose ; c'est LUI qui arrete, sur le quota du jour
+          # (SSOT social/cadence.json › familles.reel.par_semaine = 7 -> 1/jour). L'heure du reveil
+          # n'a plus d'importance : GitHub supprime des journees entieres de crons.
+          ARGS=""
+          [ "${{ inputs.rattrapage }}" = "true" ] && ARGS="--intervalle 0"
+          FORCE=""
+          [ "${{ inputs.force }}" = "true" ] && FORCE="--force"
+          PUBLIES=0
+          ECARTS=0
+
+          V="${{ inputs.video }}"
+          if [ -n "$V" ]; then
+            if [ ! -f "$V" ]; then
+              echo "::warning::Aucun Reel pour $V — generer une vague (gen_reels_wave.py)."
+              echo "publies=0" >> "$GITHUB_OUTPUT"; echo "ecarts=0" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            RC=0; discret python3 social/qa_post_instagram.py --dir "$(dirname "$V")" || RC=$?
+            if [ "$RC" != "0" ]; then
+              echo "::error::QA en echec (code $RC) sur le Reel designe a la main — rien n'est ecarte."
+              exit 1
+            fi
+            MD="$(dirname "$V")/CAPTION_en.md"
+            discret python3 social/ig_post_reel.py --video "$V" --caption-md "$MD" $FORCE
+            echo "publies=1" >> "$GITHUB_OUTPUT"; echo "ecarts=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+
+          for essai in 1 2 3 4; do
+            D=$(python3 social/next_post.py --slot reel $ARGS)
+            if [ -z "$D" ]; then break; fi
+            if [ ! -f "$D/REEL.mp4" ]; then
+              echo "::warning::$D est dans la file mais n'a pas de REEL.mp4 — ecarte."
+              discret python3 social/ecarter.py --dir "$D" --raison "REEL.mp4 absent, run ${{ github.run_id }}"
+              ECARTS=1
+              continue
+            fi
+            # ⚠ `set +e` et code lu IMMEDIATEMENT (cf. publish_daily.yml) : sinon on confond
+            # « QA impossible » (2) et « Reel defectueux » (1).
+            set +e
+            discret python3 social/qa_post_instagram.py --dir "$D"
+            RC=$?
+            set -e
+            if [ "$RC" = "2" ]; then
+              echo "::error::QA IMPOSSIBLE sur $D (outillage manquant). Le contenu n'est PAS en cause."
+              exit 1
+            fi
+            if [ "$RC" != "0" ]; then
+              echo "::warning::QA en echec sur $D — Reel ecarte, on prend le suivant."
+              discret python3 social/ecarter.py --dir "$D" --raison "QA en echec (code $RC), run ${{ github.run_id }}"
+              ECARTS=1
+              continue
+            fi
+            discret python3 social/ig_post_reel.py --video "$D/REEL.mp4" --caption-md "$D/CAPTION_en.md" $FORCE
+            PUBLIES=$((PUBLIES + 1))
+            echo "✓ publie : $D"
+          done
+          echo "publies=$PUBLIES" >> "$GITHUB_OUTPUT"
+          echo "ecarts=$ECARTS" >> "$GITHUB_OUTPUT"
+          echo "Bilan : $PUBLIES publication(s) ce run."
+
+      # ⚠ Part AUSSI quand on n'a fait qu'ecarter : un ecart reste sur le runner est un ecart
+      # perdu, et le reveil suivant re-choisirait le meme Reel defectueux.
+      - name: Committer les verrous et les ecarts
+        if: always()
+        run: |
+          git config user.name "Shizuku Editions"
+          git config user.email "hello@shizuku-editions.com"
+          git add social/reels social/ecartes.json 2>/dev/null || true
+          git commit -m "IG : ${{ steps.pub.outputs.publies }} Reel(s) publie(s) / file mise a jour [skip ci]" \
+            || { echo "rien a committer"; exit 0; }
+          # ⛔ LE PUSH DU VERROU N'EST PAS OPTIONNEL — mais il peut perdre une course. Deux
+          # familles peuvent publier a la meme minute (elles ont chacune leur groupe de
+          # concurrence, exprès, pour ne pas s'annuler) : la seconde se fait refuser le push
+          # « non-fast-forward ». Le post, lui, EST PARTI. Abandonner ici laisserait le verrou au
+          # sol et le prochain reveil republierait. On reessaie donc, en rebasant a chaque fois.
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash && git push && exit 0
+            echo "push refuse (tentative $i) — nouvelle tentative dans 10 s"
+            sleep 10
+          done
+          echo "::error::verrou NON pousse apres 5 tentatives — le post est parti mais rien ne "\
+               "l'empeche d'etre republie. Committer le verrou a la main SANS DELAI."
+          exit 1

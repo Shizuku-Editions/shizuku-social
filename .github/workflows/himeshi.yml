@@ -1,0 +1,94 @@
+# Publication Instagram Himeshi (quatre comptes : fr, en, it, es).
+#
+# La file (contenu validé par la maison) vit dans le dépôt PRIVÉ Shizuku-Editions/himeshi-social ; ce workflow
+# l'extrait, publie ce qui est dû (himeshi/publier.py) et y recommite les verrous. Le journal de ce dépôt public
+# n'affiche ni légende, ni commentaire, ni adresse de fichier.
+#
+# Réveils toutes les 30 minutes : GitHub retarde ou saute des réveils planifiés ; un réveil suffit à rattraper ce
+# qui est dû. Un dépôt public ne consomme pas de minutes Actions.
+name: Himeshi — Instagram
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: 'true = lister ce qui partirait, sans rien publier'
+        required: false
+        default: 'false'
+      langue:
+        description: 'fr | en | it | es (vide = tous les comptes)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: write   # réactiver les workflows planifiés (GitHub les coupe après 60 jours sans activité)
+
+concurrency:
+  group: himeshi-instagram
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: Shizuku-Editions/himeshi-social
+          token: ${{ secrets.HIMESHI_CONTENU }}
+          path: file_himeshi
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+
+      - name: Publier ce qui est dû
+        id: pub
+        env:
+          FILE_DIR: file_himeshi
+          IG_TOKEN_HIMESHI_FR: ${{ secrets.IG_TOKEN_HIMESHI_FR }}
+          IG_TOKEN_HIMESHI_EN: ${{ secrets.IG_TOKEN_HIMESHI_EN }}
+          IG_TOKEN_HIMESHI_IT: ${{ secrets.IG_TOKEN_HIMESHI_IT }}
+          IG_TOKEN_HIMESHI_ES: ${{ secrets.IG_TOKEN_HIMESHI_ES }}
+          SUPABASE_URL: https://pcriiltkaxeserlpkngs.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_BUCKET: social-tmp
+          ESSAI: ${{ inputs.essai == 'true' && '--essai' || '' }}
+          LANGUE: ${{ inputs.langue != '' && format('--langue={0}', inputs.langue) || '' }}
+        run: |
+          git -C file_himeshi config user.name "Shizuku Editions"
+          git -C file_himeshi config user.email "hello@shizuku-editions.com"
+          python3 himeshi/publier.py $ESSAI $LANGUE
+
+      # ⛔ always() : le verrou d'une publication partie doit être poussé même si la suivante a échoué ;
+      # un verrou resté sur le runner ferait republier au réveil suivant.
+      - name: Pousser les verrous
+        if: always()
+        working-directory: file_himeshi
+        run: |
+          git config user.name "Shizuku Editions"
+          git config user.email "hello@shizuku-editions.com"
+          git add verrous 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -q -m "Verrous : ${{ steps.pub.outputs.publies || 0 }} publication(s)"
+          fi
+          # commits locaux non poussés (y compris ceux du publieur si son push a échoué)
+          git fetch -q origin
+          if [ "$(git rev-list --count origin/main..HEAD)" = "0" ]; then echo "verrous à jour"; exit 0; fi
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && exit 0
+            sleep 10
+          done
+          echo "::error::verrous NON poussés : la publication est partie mais rien n'empêche de la republier."
+          exit 1
+
+      - name: Garder les réveils actifs
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for w in $(gh api "repos/${{ github.repository }}/actions/workflows" -q '.workflows[].id'); do
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$w/enable" >/dev/null || true
+          done

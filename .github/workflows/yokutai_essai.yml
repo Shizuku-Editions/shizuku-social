@@ -1,0 +1,46 @@
+# Répétition à blanc de la chaîne Yokutai depuis ce dépôt : extrait le dépôt Yokutai, choisit les prochaines
+# publications et rejoue leur QA. Ne publie rien, ne commite rien.
+name: Yokutai — répétition (sans publier)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repeter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: y
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.YOKUTAI_DEPOT }}
+          token: ${{ secrets.YOKUTAI_CONTENU }}
+          path: y
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: pip install -q Pillow numpy
+      - name: Prochaines publications et QA
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+        run: |
+          RC_TOTAL=0
+          for SLOT in solution question reel; do
+            DIR=$(python3 social/next_post.py --slot "$SLOT" --intervalle 0 2>/dev/null || true)
+            if [ -z "$DIR" ]; then echo "$SLOT : rien en attente"; continue; fi
+            RC=0; python3 social/qa_post_instagram.py --dir "$DIR" >/dev/null 2>&1 || RC=$?
+            echo "$SLOT : $(basename "$DIR") — QA code $RC"
+            [ "$RC" = "0" ] || RC_TOTAL=1   # détail : QA locale ou verifier.yml du dépôt Yokutai (journal privé)
+          done
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.parse
+          t = os.environ.get("IG_TOKEN", "")
+          if not t:
+              print("jeton IG_TOKEN absent"); raise SystemExit(1)
+          me = json.load(urllib.request.urlopen("https://graph.instagram.com/v21.0/me?fields=username&access_token=" + urllib.parse.quote(t)))
+          print("jeton Instagram valide : @%s" % me.get("username"))
+          PY
+          exit $RC_TOTAL
