@@ -1,0 +1,100 @@
+# Renouvelle les jetons Instagram longue durée (60 jours) de tous les comptes, deux fois par mois, et
+# réécrit les secrets lui-même : aucun jeton ne passe par un humain ni par le Mac. L'ancien jeton reste
+# accepté après un rafraîchissement : un échec d'écriture ne coupe pas la publication, il fait échouer
+# ce run (courriel de GitHub) et le suivant réessaie. Un secret de plus de 40 jours fait aussi échouer.
+# Yokutai : le secret IG_TOKEN est réécrit ici ET dans le dépôt du contenu, dont social/ig_token.json
+# (compte à rebours du rapport quotidien) reçoit la date du renouvellement.
+name: Jetons Instagram — renouvellement
+
+on:
+  schedule:
+    - cron: '23 3 2,16 * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "verifier (sans rien changer) ou renouveler"
+        required: true
+        default: verifier
+        type: choice
+        options: [verifier, renouveler]
+      comptes:
+        description: "himeshi_fr,himeshi_en,himeshi_it,himeshi_es,yokutai (vide = tous)"
+        required: false
+        default: ""
+
+run-name: "Jetons Instagram — ${{ inputs.mode || 'renouveler' }} ${{ inputs.comptes }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jetons-instagram
+  cancel-in-progress: false
+
+jobs:
+  jetons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+
+      - name: Jetons
+        env:
+          IG_TOKEN_HIMESHI_FR: ${{ secrets.IG_TOKEN_HIMESHI_FR }}
+          IG_TOKEN_HIMESHI_EN: ${{ secrets.IG_TOKEN_HIMESHI_EN }}
+          IG_TOKEN_HIMESHI_IT: ${{ secrets.IG_TOKEN_HIMESHI_IT }}
+          IG_TOKEN_HIMESHI_ES: ${{ secrets.IG_TOKEN_HIMESHI_ES }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          GH_SOCIAL: ${{ secrets.SECRETS_SOCIAL }}
+          GH_YOKUTAI: ${{ secrets.YOKUTAI_CONTENU }}
+          YOKUTAI_DEPOT: ${{ vars.YOKUTAI_DEPOT }}
+          YOKUTAI_ACTIF: ${{ vars.YOKUTAI_ACTIF }}
+          # Entrées passées par l'environnement, jamais interpolées dans le shell.
+          MODE: ${{ inputs.mode || 'renouveler' }}
+          COMPTES: ${{ inputs.comptes }}
+        run: python3 jetons/renouveler.py --mode "$MODE" --comptes "$COMPTES" --bilan "$RUNNER_TEMP/renouveles.json"
+
+      # Date du renouvellement Yokutai dans le dépôt du contenu (compte à rebours du rapport quotidien).
+      - name: Date de pose du jeton Yokutai
+        if: always()
+        env:
+          GH_YOKUTAI: ${{ secrets.YOKUTAI_CONTENU }}
+          YOKUTAI_DEPOT: ${{ vars.YOKUTAI_DEPOT }}
+        run: |
+          B="$RUNNER_TEMP/renouveles.json"
+          [ -f "$B" ] || { echo "aucun bilan"; exit 0; }
+          python3 -c "import json,sys; sys.exit(0 if any(r['compte']=='yokutai' for r in json.load(open('$B'))) else 1)" \
+            || { echo "Yokutai non renouvelé ce run"; exit 0; }
+          if [ -z "$GH_YOKUTAI" ] || [ -z "$YOKUTAI_DEPOT" ]; then
+            echo "::error::accès au dépôt Yokutai absent : social/ig_token.json non mis à jour"; exit 1
+          fi
+          git clone -q --depth 1 --filter=blob:none --sparse \
+            "https://x-access-token:${GH_YOKUTAI}@github.com/${YOKUTAI_DEPOT}.git" y
+          cd y
+          git sparse-checkout set social >/dev/null 2>&1 || true
+          python3 - "$B" <<'PY'
+          import datetime as dt, json, sys
+          r = next(x for x in json.load(open(sys.argv[1])) if x["compte"] == "yokutai")
+          f = "social/ig_token.json"
+          d = json.load(open(f, encoding="utf-8"))
+          d["pose_le"] = r["rafraichi_le"][:10]
+          d["_maj"] = dt.date.today().isoformat()
+          ei = r.get("expires_in_s")
+          d["duree_j"] = ei // 86400 if isinstance(ei, int) and ei >= 86400 else None
+          d.setdefault("renouvellements", []).append({
+              "rafraichi_le": r["rafraichi_le"], "expires_in_s": ei,
+              "jeton_identique": r.get("jeton_identique"), "ancien_apres_refresh": "non mesuré",
+              "par": "shizuku-social/jetons.yml"})
+          open(f, "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False, indent=1) + "\n")
+          PY
+          git config user.name "Shizuku Editions"
+          git config user.email "hello@shizuku-editions.com"
+          git add social/ig_token.json
+          git commit -q -m "Jeton IG Yokutai renouvelé [skip ci]" || { echo "rien à committer"; exit 0; }
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && { echo "date de pose poussée"; exit 0; }
+            sleep 10
+          done
+          echo "::error::date de pose non poussée : le rapport quotidien Yokutai comptera depuis l'ancienne date"
+          exit 1
