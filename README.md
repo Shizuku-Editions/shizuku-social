@@ -42,6 +42,8 @@ rafraîchit plus : le régénérer dans le tableau de bord Meta (app « Yokutai 
 
 ## Bascule de Yokutai
 
+Faite le 22/12/2026 (étapes 1 à 3) ; procédure gardée pour mémoire.
+
 1. Première copie de `IG_TOKEN` : `social/ig_token_renouveler.py` du dépôt Yokutai (sur le Mac) renouvelle le jeton
    et l'écrit dans les deux dépôts. Ensuite `jetons.yml` prend le relais.
 2. `yokutai_essai.yml` : extraction, prochaines publications, QA et jeton, sans publier.
