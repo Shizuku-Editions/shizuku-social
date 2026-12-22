@@ -10,7 +10,7 @@ name: Himeshi — Instagram
 
 on:
   schedule:
-    - cron: '8,38 * * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:
       essai:
