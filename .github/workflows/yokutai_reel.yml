@@ -26,10 +26,10 @@ on:
     # ⚠ ESPACEMENT DE 4 H, VOLONTAIREMENT SUPERIEUR A `INTERVALLE_RETARD` (3,5 h) : sinon, file en
     # retard, le reveil suivant se refuserait lui-meme d'un cheveu — le defaut mesure le 06/09 sur
     # deux crons espaces d'exactement 4 h.
-    - cron: '0 6 * * *'    # ~8h Paris (été)
-    - cron: '0 10 * * *'   # ~12h Paris
-    - cron: '0 14 * * *'   # ~16h Paris
-    - cron: '0 18 * * *'   # ~20h Paris — dernier filet
+    - cron: '3 6 * * *'    # ~8h Paris (été)
+    - cron: '3 10 * * *'   # ~12h Paris
+    - cron: '3 14 * * *'   # ~16h Paris
+    - cron: '3 18 * * *'   # ~20h Paris — dernier filet
   workflow_dispatch:
     inputs:
       video:
