@@ -42,7 +42,7 @@ rafraîchit plus : le régénérer dans le tableau de bord Meta (app « Yokutai 
 
 ## Stock de contenus
 
-`stock.yml` (chaque jour vers 7 h 41 Paris) : `stock/verifier_stock.py` compte ce qui reste à publier, Yokutai par famille (question, solution, Reel ; mêmes règles que `next_post.py`) et Himeshi par langue (dernière publication programmée sans verrou). Sous 7 jours, le workflow échoue et GitHub prévient par e-mail : préparer et faire valider la vague suivante. Décision Arnaud 22/12/2026.
+La fin de chaque file est connue (dernière date de la vague poussée) : une tâche planifiée est posée 7 jours avant, pour préparer et faire valider la vague suivante (Arnaud 22/12/2026). `stock.yml`, lancé à la main, compte ce qui reste : Yokutai par famille (question, solution, Reel ; règles de `next_post.py`), Himeshi par langue (dernière publication programmée sans verrou) ; il échoue sous 7 jours.
 
 ## Bascule de Yokutai
 

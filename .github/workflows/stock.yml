@@ -1,10 +1,9 @@
-# Stock de contenus Instagram (Yokutai et Himeshi) : échoue, donc GitHub prévient par e-mail, dès qu'une file tient
-# moins de 7 jours de publications. Décision Arnaud 22/12/2026, après dix jours sans publication Yokutai faute de contenu.
+# Stock de contenus Instagram (Yokutai et Himeshi), lancé à la main : échoue sous 7 jours de publications.
+# Pas de réveil quotidien (Arnaud 22/12/2026) : la fin de chaque file est connue, une tâche planifiée est posée
+# 7 jours avant (voir README). Ce workflow sert de contrôle ponctuel.
 name: Stock de contenus (alerte à 7 jours)
 
 on:
-  schedule:
-    - cron: '41 6 * * *'
   workflow_dispatch:
     inputs:
       seuil:
