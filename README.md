@@ -40,6 +40,10 @@ un rafraîchissement : un échec ne coupe pas la publication, il fait échouer l
 de plus de 40 jours fait aussi échouer le run : il reste alors 20 jours pour réagir. Un jeton expiré ne se
 rafraîchit plus : le régénérer dans le tableau de bord Meta (app « Yokutai RS ») et le poser par `gh secret set`.
 
+## Stock de contenus
+
+`stock.yml` (chaque jour vers 7 h 41 Paris) : `stock/verifier_stock.py` compte ce qui reste à publier, Yokutai par famille (question, solution, Reel ; mêmes règles que `next_post.py`) et Himeshi par langue (dernière publication programmée sans verrou). Sous 7 jours, le workflow échoue et GitHub prévient par e-mail : préparer et faire valider la vague suivante. Décision Arnaud 22/12/2026.
+
 ## Bascule de Yokutai
 
 Faite le 22/12/2026 (étapes 1 à 3) ; procédure gardée pour mémoire.

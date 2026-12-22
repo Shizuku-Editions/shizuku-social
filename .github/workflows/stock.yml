@@ -1,0 +1,42 @@
+# Stock de contenus Instagram (Yokutai et Himeshi) : échoue, donc GitHub prévient par e-mail, dès qu'une file tient
+# moins de 7 jours de publications. Décision Arnaud 22/12/2026, après dix jours sans publication Yokutai faute de contenu.
+name: Stock de contenus (alerte à 7 jours)
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      seuil:
+        description: 'seuil en jours (défaut 7)'
+        required: false
+        default: '7'
+
+permissions:
+  contents: read
+
+jobs:
+  stock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.YOKUTAI_DEPOT }}
+          token: ${{ secrets.YOKUTAI_CONTENU }}
+          path: y
+          sparse-checkout: social
+      - uses: actions/checkout@v5
+        with:
+          repository: Shizuku-Editions/himeshi-social
+          token: ${{ secrets.HIMESHI_CONTENU }}
+          path: h
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: Stock
+        env:
+          YOKUTAI_DIR: ${{ github.workspace }}/y
+          HIMESHI_DIR: ${{ github.workspace }}/h
+          SEUIL_JOURS: ${{ inputs.seuil || '7' }}
+        run: python3 stock/verifier_stock.py
