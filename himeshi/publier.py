@@ -283,6 +283,12 @@ def main():
                 if jour_q >= maintenant.date():
                     journal("  %s : question publiée aujourd'hui ; solution demain" % pub["id"])
                     continue
+                prevu = paris(pub["quand"])
+                if prevu.date() <= jour_q and maintenant.time() < prevu.time():
+                    # solution retenue (sa question est partie en retard) : elle attend son heure prévue, ici le lendemain
+                    # de la question, au lieu de partir au premier passage de la nuit (Arnaud 23/12/2026)
+                    journal("  %s : solution retenue ; part à %s" % (pub["id"], prevu.strftime("%H:%M")))
+                    continue
             if a.essai:
                 journal("  partirait : %s (%s, %d fichier(s))" % (pub["id"], pub["type"], len(pub["fichiers"])))
                 n += 1
