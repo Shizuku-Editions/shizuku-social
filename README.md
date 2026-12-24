@@ -54,3 +54,11 @@ Faite le 22/12/2026 (étapes 1 à 3) ; procédure gardée pour mémoire.
 3. Le même jour : retirer les réveils planifiés de `publish_daily.yml` et `publish_reel.yml` dans le dépôt Yokutai
    (le lancement manuel y reste), puis `YOKUTAI_ACTIF = oui` ici. Jamais les deux actifs en même temps.
 4. Surveiller la première journée (carrousels et Reel).
+
+## Commentaires Himeshi
+
+`himeshi/commentaires.py`, workflow `himeshi_commentaires.yml` : relevé en lecture seule chaque matin (commentaires des 60 derniers
+jours), rangé dans la file privée (`commentaires/<langue>.json`). Aucune réponse automatique : une réponse part une par une,
+lancée à la main, et seulement si son texte exact a été approuvé dans la file privée (`reponses/<langue>/<id>.json`,
+empreinte du commentaire et du texte). Un verrou poussé avant l'envoi empêche un double envoi. Le journal public ne montre
+que des nombres.

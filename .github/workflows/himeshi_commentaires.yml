@@ -1,0 +1,64 @@
+# Commentaires Instagram Himeshi (quatre comptes).
+#
+# Chaque matin : relevé en lecture seule, rangé dans la file PRIVÉE (commentaires/<langue>.json).
+# À la main (action = repondre) : envoie UNE réponse déjà approuvée par Arnaud, rangée dans la file privée ; le texte
+# n'est jamais une entrée de ce workflow, dont le dépôt et le journal sont publics.
+name: Himeshi — commentaires
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'relever (lecture seule) ou repondre'
+        type: choice
+        options: [relever, repondre]
+        default: relever
+      langue:
+        description: 'fr | en | it | es (obligatoire pour repondre)'
+        required: false
+        default: ''
+      commentaire:
+        description: 'identifiant du commentaire (pour repondre)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: himeshi-commentaires
+  cancel-in-progress: false
+
+jobs:
+  commentaires:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: Shizuku-Editions/himeshi-social
+          token: ${{ secrets.HIMESHI_CONTENU }}
+          path: file_himeshi
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - name: Relever ou répondre
+        env:
+          FILE_DIR: file_himeshi
+          IG_TOKEN_HIMESHI_FR: ${{ secrets.IG_TOKEN_HIMESHI_FR }}
+          IG_TOKEN_HIMESHI_EN: ${{ secrets.IG_TOKEN_HIMESHI_EN }}
+          IG_TOKEN_HIMESHI_IT: ${{ secrets.IG_TOKEN_HIMESHI_IT }}
+          IG_TOKEN_HIMESHI_ES: ${{ secrets.IG_TOKEN_HIMESHI_ES }}
+          ACTION: ${{ inputs.action || 'relever' }}
+          LANGUE: ${{ inputs.langue }}
+          COMMENTAIRE: ${{ inputs.commentaire }}
+        run: |
+          git -C file_himeshi config user.name "Shizuku Editions"
+          git -C file_himeshi config user.email "hello@shizuku-editions.com"
+          if [ "$ACTION" = "repondre" ]; then
+            python3 himeshi/commentaires.py repondre --langue "$LANGUE" --id "$COMMENTAIRE"
+          else
+            python3 himeshi/commentaires.py relever ${LANGUE:+--langue "$LANGUE"}
+          fi
