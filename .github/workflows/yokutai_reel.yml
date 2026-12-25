@@ -204,8 +204,9 @@ jobs:
       - name: Committer les verrous et les ecarts
         if: always()
         run: |
-          git config user.name "Shizuku Editions"
-          git config user.email "hello@shizuku-editions.com"
+          # Signature acceptée par Vercel : les commits poussés avec hello@shizuku-editions.com y déclenchent des déploiements refusés.
+          git config user.name "yokutai-bot"
+          git config user.email "bot@yokutai.com"
           git add social/reels social/ecartes.json 2>/dev/null || true
           git commit -m "IG : ${{ steps.pub.outputs.publies }} Reel(s) publie(s) / file mise a jour [skip ci]" \
             || { echo "rien a committer"; exit 0; }
