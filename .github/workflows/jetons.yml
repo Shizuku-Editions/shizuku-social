@@ -88,8 +88,9 @@ jobs:
               "par": "shizuku-social/jetons.yml"})
           open(f, "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False, indent=1) + "\n")
           PY
-          git config user.name "Shizuku Editions"
-          git config user.email "hello@shizuku-editions.com"
+          # Signature acceptée par Vercel : les commits poussés avec hello@shizuku-editions.com y déclenchent des déploiements refusés.
+          git config user.name "yokutai-bot"
+          git config user.email "bot@yokutai.com"
           git add social/ig_token.json
           git commit -q -m "Jeton IG Yokutai renouvelé [skip ci]" || { echo "rien à committer"; exit 0; }
           for i in 1 2 3 4 5; do
